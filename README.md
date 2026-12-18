@@ -62,8 +62,8 @@ Les variables sont dans `.env` (modèle versionné : [`.env-dist`](.env-dist), s
 
 | Variable | Rôle |
 |---|---|
-| `TRAEFIK_DASHBOARD_HOST` | nom d'hôte du tableau de bord, distinct des noms d'hôte des stacks. **Obligatoire** : `docker compose` refuse de démarrer s'il est vide |
-| `TRAEFIK_DASHBOARD_ALLOWED_IPS` | plages d'IP des **clients** autorisés à accéder au tableau de bord, séparées par des virgules (voir [Restriction par adresse IP](#restriction-par-adresse-ip)). Défaut : réseaux privés (`10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`) |
+| `TRAEFIK_DASHBOARD_HOST` | nom d'hôte du tableau de bord, en général le nom de la machine (accès direct, sans proxy frontal), distinct des noms d'hôte des stacks. **Obligatoire** : `docker compose` refuse de démarrer s'il est vide |
+| `TRAEFIK_DASHBOARD_ALLOWED_IPS` | plages d'IP des postes autorisés à accéder au tableau de bord, séparées par des virgules (voir [Restriction par adresse IP](#restriction-par-adresse-ip)). Défaut : réseaux privés (`10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`) |
 | `TRAEFIK_TRUSTED_IPS` | plages d'IP du proxy frontal autorisées à envoyer les en-têtes `X-Forwarded-*`, séparées par des virgules. Défaut : réseaux privés (`10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`) |
 | `MEM_LIMIT`, `CPU_LIMIT` | limites mémoire (`mem_limit` et `memswap_limit`, ex. `512m`) et CPU (`cpus`, ex. `1`) de **chaque** conteneur (`traefik`, `docker-socket-proxy`). **Obligatoires** |
 
@@ -107,16 +107,13 @@ Traefik détecte le conteneur dès son démarrage, sans redémarrage de Traefik.
 
 ## Tableau de bord
 
-Le tableau de bord est servi sur `https://<TRAEFIK_DASHBOARD_HOST>/dashboard/` (la racine redirige vers `/dashboard/`). Le proxy frontal doit donc servir aussi ce nom d'hôte. On y voit les routers, services et middlewares détectés, et les erreurs de configuration des labels.
+Le tableau de bord est servi sur `http://<TRAEFIK_DASHBOARD_HOST>/dashboard/` (la racine redirige vers `/dashboard/`). On y accède **directement** sur la machine, sans passer par le proxy frontal : `TRAEFIK_DASHBOARD_HOST` est en général le nom de la machine (ex. `http://<machine>/dashboard/`). On y voit les routers, services et middlewares détectés, et les erreurs de configuration des labels.
 
 ### Restriction par adresse IP
 
 Le tableau de bord, et l'API qui va avec (`/api/...`), ne sont accessibles que depuis les plages d'IP de `TRAEFIK_DASHBOARD_ALLOWED_IPS` (par défaut les réseaux privés `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`). Les autres requêtes reçoivent une **403**. C'est le middleware `dashboard-allowlist` (`ipAllowList`) des labels de `traefik`.
 
-L'IP vérifiée est celle du **client réel**, pas celle du proxy frontal (`ipstrategy.depth=1`) : c'est la dernière adresse ajoutée à `X-Forwarded-For` par le proxy frontal. Un client ne peut donc pas usurper une IP interne en envoyant son propre `X-Forwarded-For` : le proxy frontal ajoute toujours la vraie adresse à la fin. Deux conditions :
-
-- le proxy frontal doit **ajouter** l'IP du client à `X-Forwarded-For` (comportement par défaut d'Apache `mod_proxy` et de nginx avec `$proxy_add_x_forwarded_for`) ;
-- son IP doit être dans `TRAEFIK_TRUSTED_IPS`. Sinon Traefik supprime l'en-tête `X-Forwarded-For` et refuse la requête (403). C'est aussi le cas des requêtes envoyées directement au port 80 sans passer par le proxy frontal : la restriction échoue toujours en refusant l'accès.
+L'IP vérifiée est celle de la **connexion** au port 80 (le poste de l'utilisateur, puisqu'on accède en direct) : l'en-tête `X-Forwarded-For` est ignoré, il ne permet donc pas d'usurper une IP autorisée.
 
 ## Supervision
 

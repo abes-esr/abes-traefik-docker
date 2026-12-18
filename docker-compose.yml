@@ -61,12 +61,11 @@ services:
       - "traefik.http.routers.dashboard-router.rule=Host(`${TRAEFIK_DASHBOARD_HOST:?TRAEFIK_DASHBOARD_HOST must be set in .env}`)"
       - "traefik.http.routers.dashboard-router.service=api@internal"
       - "traefik.http.routers.dashboard-router.middlewares=dashboard-allowlist"
-      # dashboard (and its API) only reachable from TRAEFIK_DASHBOARD_ALLOWED_IPS
+      # dashboard (and its API) only reachable from TRAEFIK_DASHBOARD_ALLOWED_IPS.
+      # The dashboard is reached directly on the machine name, not through the front
+      # proxy: the IP checked is the one of the TCP connection (X-Forwarded-For is ignored,
+      # so it cannot be spoofed)
       - "traefik.http.middlewares.dashboard-allowlist.ipallowlist.sourcerange=${TRAEFIK_DASHBOARD_ALLOWED_IPS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
-      # behind the front proxy: check the real client IP, i.e. the last IP added to
-      # X-Forwarded-For by the front proxy (not the front proxy IP itself). Requests that
-      # do not come from TRAEFIK_TRUSTED_IPS have their X-Forwarded-For dropped, and are refused.
-      - "traefik.http.middlewares.dashboard-allowlist.ipallowlist.ipstrategy.depth=1"
 
   # Read-only filtered access to the docker API for traefik
   docker-socket-proxy:
