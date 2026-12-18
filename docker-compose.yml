@@ -1,0 +1,103 @@
+name: abes-traefik
+
+# Reverse proxy partagé par les stacks docker de la machine.
+# Les services à exposer rejoignent le réseau externe "traefik", à créer une
+# fois pour toutes avant le premier démarrage :
+#   docker network create traefik
+# Variables : .env (modèle : .env-dist).
+
+services:
+  # Reverse proxy (HTTP only: TLS is terminated by the upstream front proxy)
+  traefik:
+    image: traefik:3
+    container_name: abes-traefik
+    depends_on:
+      - docker-socket-proxy
+    networks:
+      - traefik
+      - socket-proxy
+    command:
+      # traefik static configuration via command line
+      # enable accesslog
+      - "--accesslog.format=common"
+      # http endpoint (the only one, TLS is handled by the front proxy)
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.web.asdefault"
+      # trust X-Forwarded-* headers (e.g. X-Forwarded-Proto: https) sent by the front proxy
+      - "--entrypoints.web.forwardedheaders.trustedips=${TRAEFIK_TRUSTED_IPS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+      # dynamic configuration via docker labels (only containers with traefik.enable=true),
+      # read through the docker socket proxy instead of the raw docker socket
+      - "--providers.docker=true"
+      - "--providers.docker.endpoint=tcp://docker-socket-proxy:2375"
+      - "--providers.docker.exposedbydefault=false"
+      # backends are reached through the shared external network
+      - "--providers.docker.network=traefik"
+      # dashboard, exposed through the router defined in the labels below
+      - "--api.dashboard=true"
+      # healthcheck endpoint
+      - "--ping=true"
+      # Uncomment the following line for debugging
+      # - "--log.level=DEBUG"
+    restart: unless-stopped
+    # limites de ressources (convention Abes, valeurs dans .env)
+    mem_limit: ${MEM_LIMIT:?MEM_LIMIT must be set in .env}
+    memswap_limit: ${MEM_LIMIT:?MEM_LIMIT must be set in .env}
+    cpus: ${CPU_LIMIT:?CPU_LIMIT must be set in .env}
+    ports:
+      - 80:80
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      start_period: 10s
+    labels:
+      # pour envoyer les logs dans le puits de log de l'abes
+      - "co.elastic.logs/enabled=true"
+      - "co.elastic.logs/processors.add_fields.target="
+      - "co.elastic.logs/processors.add_fields.fields.abes_appli=traefik"
+      - "co.elastic.logs/processors.add_fields.fields.abes_middleware=traefik"
+      - "wud.watch=true"
+      - "wud.trigger.exclude=docker.upgrade,slack.notif"
+      - "traefik.enable=true"
+      - "traefik.http.routers.dashboard-router.rule=Host(`${TRAEFIK_DASHBOARD_HOST:?TRAEFIK_DASHBOARD_HOST must be set in .env}`)"
+      - "traefik.http.routers.dashboard-router.service=api@internal"
+      - "traefik.http.routers.dashboard-router.middlewares=dashboard-allowlist"
+      # dashboard (and its API) only reachable from TRAEFIK_DASHBOARD_ALLOWED_IPS
+      - "traefik.http.middlewares.dashboard-allowlist.ipallowlist.sourcerange=${TRAEFIK_DASHBOARD_ALLOWED_IPS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+      # behind the front proxy: check the real client IP, i.e. the last IP added to
+      # X-Forwarded-For by the front proxy (not the front proxy IP itself). Requests that
+      # do not come from TRAEFIK_TRUSTED_IPS have their X-Forwarded-For dropped, and are refused.
+      - "traefik.http.middlewares.dashboard-allowlist.ipallowlist.ipstrategy.depth=1"
+
+  # Read-only filtered access to the docker API for traefik
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: abes-docker-socket-proxy
+    restart: unless-stopped
+    # limites de ressources (convention Abes, valeurs dans .env)
+    mem_limit: ${MEM_LIMIT:?MEM_LIMIT must be set in .env}
+    memswap_limit: ${MEM_LIMIT:?MEM_LIMIT must be set in .env}
+    cpus: ${CPU_LIMIT:?CPU_LIMIT must be set in .env}
+    networks:
+      - socket-proxy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      # only allow what the traefik docker provider needs (GET on containers, networks, events, version)
+      CONTAINERS: 1
+      NETWORKS: 1
+      POST: 0
+    labels:
+      # pour envoyer les logs dans le puits de log de l'abes
+      - "co.elastic.logs/enabled=true"
+      - "co.elastic.logs/processors.add_fields.target="
+      - "co.elastic.logs/processors.add_fields.fields.abes_appli=traefik"
+      - "co.elastic.logs/processors.add_fields.fields.abes_middleware=docker-socket-proxy"
+      - "wud.watch=true"
+      - "wud.trigger.exclude=docker.upgrade,slack.notif"
+
+networks:
+  # réseau partagé avec les stacks exposées, créé hors compose
+  traefik:
+    external: true
+  socket-proxy:
+    internal: true
